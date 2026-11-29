@@ -1,224 +1,309 @@
 # GreenPulse
 
-**Environmental Intelligence & Destination Risk Management System**
+<p align="center">
+  <strong>Environmental Intelligence & Destination Risk Management System</strong>
+  <br />
+  <em>Sense. Understand. Visualise.</em>
+</p>
 
-GreenPulse is a site-level environmental monitoring platform designed to make local environmental conditions visible and interpretable. It combines an ESP32 sensor node, MQTT telemetry, a FastAPI backend, environmental context from Open-Meteo, an Environmental Monitoring Score (EMS), deterministic alerts and advisories, and a Streamlit dashboard.
+GreenPulse is a site-level environmental intelligence platform designed to make changing environmental conditions measurable, interpretable, and actionable. It combines an ESP32-based sensing node with an MQTT telemetry pipeline, a FastAPI backend, external weather and air-quality context, a composite Environmental Monitoring Score (EMS), and a Streamlit dashboard.
 
-The project is motivated by the needs of environmentally sensitive destinations such as forests, waterfalls, caves, rivers, and other high-visitor-pressure locations. Regional forecasts and periodic inspections provide important context, but GreenPulse aims to add continuous, multi-parameter observations from the monitored site itself.
+The project is intended for environmentally sensitive locations—such as forests, waterfalls, caves, rivers, and eco-tourism destinations—where regional forecasts and occasional inspections may not describe the conditions at an individual site.
 
-> **Project status:** This repository contains a working prototype pipeline for sensor telemetry, backend processing, EMS calculation, and dashboard visualisation. The broader destination-management features described in the project overview—such as multi-site visitor distribution, field-validated hazard prediction, and large-scale deployment—are intended extensions, not claims of completed production functionality.
+GreenPulse aims to bridge that gap by bringing together **local sensor observations, environmental context, and decision support** in one system.
 
----
-
-## Contents
-
-- [Overview](#overview)
-- [How It Works](#how-it-works)
-- [System Architecture](#system-architecture)
-- [Environmental Monitoring Score](#environmental-monitoring-score-ems)
-- [Hardware](#hardware)
-- [Software Stack](#software-stack)
-- [Repository Structure](#repository-structure)
-- [Getting Started](#getting-started)
-- [Configuration](#configuration)
-- [Running the System](#running-the-system)
-- [API Reference](#api-reference)
-- [Telemetry Format](#telemetry-format)
-- [Dashboard](#dashboard)
-- [Current Scope and Limitations](#current-scope-and-limitations)
-- [Security Notes](#security-notes)
-- [Roadmap](#roadmap)
-- [Team](#team)
+> **Prototype status:** This repository contains the ESP32 telemetry firmware, MQTT-to-PostgreSQL ingestion, FastAPI endpoints, an EMS calculation pipeline, and a Streamlit dashboard. The wider multi-site destination-management and field-validated hazard-prediction capabilities are part of the proposed deployment direction and should not be interpreted as production-ready features.
 
 ---
 
-## Overview
+## The problem
 
-GreenPulse follows four core stages:
+Meghalaya's tourism assets are closely tied to sensitive natural environments. Visitor activity, rainfall, soil conditions, and local environmental quality can change significantly at an individual destination.
 
-1. **Sense** — collect local environmental measurements from an ESP32-based sensor node.
-2. **Understand** — validate and store telemetry, combine it with external weather and air-quality context, and calculate interpretable 0–100 scores.
-3. **Visualise** — present the current environmental state, its contributing dimensions, alerts, contextual measurements, and recent telemetry.
-4. **Act** — provide a deterministic response playbook and a human-readable advisory based on the calculated environmental state.
+Existing regional information—weather observations, forecasts, geological assessments, and hazard maps—provides an important picture of the larger area. However, it does not necessarily provide continuous, multi-parameter observations from the exact site where decisions need to be made.
 
-The current EMS is organised around three dimensions:
+GreenPulse is designed to add that missing site-level layer:
 
-| Dimension | Inputs used by the current backend | Interpretation |
-|---|---|---|
-| Ground Stability | Soil score and rainfall score | Higher score indicates better ground conditions / lower rainfall-related stress |
-| Human Pressure | PIR score, sound score, and CO₂ score | Higher score indicates lower activity-related pressure |
-| Environmental Quality | AQI score, temperature score, and humidity score | Higher score indicates better environmental conditions |
+- **Site-specific:** observe conditions at the monitored location.
+- **Continuous:** collect repeated measurements instead of relying only on periodic inspections.
+- **Multi-parameter:** consider ground, weather, air-quality, and human-activity indicators together.
+- **Actionable:** convert observations into interpretable scores, alerts, and operational advisories.
 
-GreenPulse uses a higher-is-better scoring convention: **100 represents the most favourable condition and 0 represents the highest stress** within the corresponding GreenPulse score.
+## The GreenPulse approach
 
-## How It Works
+GreenPulse follows a four-stage workflow:
 
-The current data flow is:
+| Stage | What happens |
+|---|---|
+| **Sense** | The ESP32 collects local environmental and activity measurements. |
+| **Understand** | Firmware and backend processing convert measurements into normalised scores and environmental indicators. |
+| **Visualise** | The dashboard presents the EMS, contributing dimensions, telemetry, context, and alerts. |
+| **Act** | A deterministic playbook selects a recommended response, which can be expressed as a concise advisory. |
+
+The system also combines local readings with external weather and air-quality data to provide a broader environmental picture.
+
+## System architecture
+
+The current prototype follows this data path:
 
 ```text
-Environmental Sensors
-        |
-        v
-ESP32 Firmware
-  - Read sensors
-  - Smooth selected readings
-  - Normalise measurements
-  - Calculate local parameter scores
-        |
-        | Wi-Fi / MQTT
-        v
-Mosquitto Broker
-  Topic: greenpulse/telemetry
-        |
-        v
-FastAPI Backend
-  - MQTT subscriber
-  - Validate and persist telemetry
-  - Fetch weather and air-quality context
-  - Calculate AQI and rainfall scores
-  - Calculate EMS dimensions and total EMS
-  - Determine alert level and primary driver
-  - Generate action playbook and advisory
-        |
-        +--------------------+
-        |                    |
-        v                    v
-   REST API              WebSocket
-        |                    |
-        +---------+----------+
-                  |
-                  v
-          Streamlit Dashboard
+┌─────────────────────────────────────────────┐
+│              ESP32 SENSOR NODE              │
+│                                             │
+│  DHT11 · Soil · Sound · PIR/IR · MQ-135    │
+│                    GPS                     │
+│                                             │
+│  Sampling · Filtering · Normalisation       │
+│  Parameter-score calculation · JSON         │
+└──────────────────────┬──────────────────────┘
+                       │ Wi-Fi
+                       ▼
+┌─────────────────────────────────────────────┐
+│                MQTT BROKER                  │
+│                  Mosquitto                  │
+│              greenpulse/telemetry           │
+└──────────────────────┬──────────────────────┘
+                       │ MQTT subscription
+                       ▼
+┌─────────────────────────────────────────────┐
+│               FASTAPI BACKEND               │
+│                                             │
+│  Pydantic validation · SQLAlchemy           │
+│  Telemetry ingestion · PostgreSQL           │
+│                                             │
+│  ┌───────────────────────────────────────┐  │
+│  │          ENVIRONMENTAL CONTEXT        │  │
+│  │  Open-Meteo Weather + Air Quality     │  │
+│  └───────────────────┬───────────────────┘  │
+│                      ▼                      │
+│  ┌───────────────────────────────────────┐  │
+│  │             EMS PIPELINE              │  │
+│  │  Rainfall score · AQI · Dimensions    │  │
+│  │  Overall EMS · Alert · Primary driver │  │
+│  └───────────────────┬───────────────────┘  │
+│                      ▼                      │
+│  ┌───────────────────────────────────────┐  │
+│  │         ADVISORY GENERATION           │  │
+│  │  Deterministic playbook + Ollama      │  │
+│  └───────────────────────────────────────┘  │
+└──────────────────────┬──────────────────────┘
+                       │
+             ┌─────────┴──────────┐
+             ▼                    ▼
+       REST API               WebSocket
+             │                    │
+             └─────────┬──────────┘
+                       ▼
+┌─────────────────────────────────────────────┐
+│             STREAMLIT DASHBOARD             │
+│                                             │
+│  EMS · Dimension scores · Alerts            │
+│  Local telemetry · Environmental context   │
+│  Monitoring location · Historical charts   │
+└─────────────────────────────────────────────┘
 ```
 
-The firmware calculates the local sensor scores and publishes them with the raw readings. The backend calculates external-context scores and combines the two sources. The language model is not responsible for determining the risk level or selecting the action: those decisions are made by deterministic backend logic before an advisory is generated.
+### Architecture components
 
-## System Architecture
+**1. Field sensing and firmware**
 
-### 1. Sensor and firmware layer
+The ESP32 reads the connected sensors, smooths selected readings using circular buffers, calculates local parameter scores, serialises the telemetry to JSON, and publishes it through MQTT.
 
-The ESP32 firmware samples the connected sensors, applies moving-average smoothing to selected readings using circular buffers, derives parameter scores, serialises a telemetry structure to JSON, and publishes it over MQTT.
+**2. Communication**
 
-### 2. Messaging layer
+Mosquitto acts as the MQTT broker. The firmware publishes to the configured telemetry topic, while the backend subscribes to it using Paho MQTT.
 
-Mosquitto receives messages on the configured MQTT topic. The backend's Paho MQTT client subscribes to that topic and stores incoming readings in PostgreSQL. Successfully stored readings are also broadcast to connected WebSocket clients.
+**3. Backend and persistence**
 
-### 3. Backend and data layer
+FastAPI provides the REST interface and runs the MQTT subscriber during the application lifecycle. Pydantic validates API payloads, SQLAlchemy maps sensor readings to **Neon**, the project’s cloud-hosted PostgreSQL database, and newly received telemetry can be broadcast to connected WebSocket clients.
 
-The FastAPI application provides REST endpoints, the MQTT subscriber lifecycle, SQLAlchemy database integration, and the EMS pipeline. PostgreSQL stores timestamped sensor readings.
+**4. Environmental context**
 
-### 4. Environmental context
+The backend obtains historical rainfall and surface-pressure information from Open-Meteo, alongside PM₂.₅ and PM₁₀ data from the Open-Meteo Air Quality API. Device GPS coordinates are preferred; configured Shillong coordinates are used as a fallback when a valid location is unavailable.
 
-The backend retrieves rainfall and surface-pressure context from the Open-Meteo Forecast API, and PM₂.₅ / PM₁₀ data from the Open-Meteo Air Quality API. The current implementation uses the latest valid GPS coordinates when available and otherwise falls back to configured Shillong coordinates.
+**5. Environmental intelligence**
 
-### 5. EMS and advisory layer
+The EMS pipeline combines ESP32-derived scores with calculated rainfall and air-quality scores. It identifies the weakest environmental dimension, determines an alert level, and selects a response using a deterministic playbook.
 
-The backend calculates rainfall and AQI scores, derives the three EMS dimensions, calculates the overall EMS, identifies an alert level and the weakest dimension, and selects a deterministic action from a playbook. Ollama/Llama is then used to turn that already-selected decision into concise text. A validator checks the generated advisory; a deterministic fallback is used when the local model is unavailable or its output fails validation.
+**6. Advisory and visualisation**
 
-### 6. Presentation layer
+Ollama with a local Llama model is used to express the already-determined system decision in natural language. The output is validated, with a deterministic fallback when the model is unavailable or produces invalid output. The Streamlit dashboard consumes the backend API to visualise the resulting state.
 
-The Streamlit dashboard consumes the backend REST API and displays the current EMS, three dimensions, advisory, local telemetry, external environmental context, monitoring location, and recent telemetry charts.
+---
 
 ## Environmental Monitoring Score (EMS)
 
-The current backend uses weighted combinations of normalised 0–100 scores.
+The Environmental Monitoring Score is GreenPulse's composite indicator for presenting multiple environmental parameters on a common 0–100 scale.
 
-### Dimension calculations
+The current implementation combines three dimensions:
 
-**Ground Stability**
+### 1. Ground Stability
 
-```text
-Ground Stability = 0.70 × Soil Score
-                 + 0.30 × Rainfall Score
-```
-
-**Human Pressure**
+Represents soil and rainfall-related ground conditions.
 
 ```text
-Human Pressure = 0.50 × PIR Score
-               + 0.30 × Sound Score
-               + 0.20 × CO₂ Score
+Ground Stability =
+    0.70 × Soil Score
+  + 0.30 × Rainfall Score
 ```
 
-**Environmental Quality**
+### 2. Human Pressure
+
+Represents local activity-related pressure using movement, sound activity, and CO₂ indicators.
 
 ```text
-Environmental Quality = 0.50 × AQI Score
-                       + 0.25 × Temperature Score
-                       + 0.25 × Humidity Score
+Human Pressure =
+    0.50 × PIR Score
+  + 0.30 × Sound Score
+  + 0.20 × CO₂ Score
 ```
 
-### Overall EMS
+### 3. Environmental Quality
+
+Represents air-quality, temperature, and humidity conditions.
 
 ```text
-EMS = 0.40 × Ground Stability
-    + 0.30 × Human Pressure
-    + 0.30 × Environmental Quality
+Environmental Quality =
+    0.50 × AQI Score
+  + 0.25 × Temperature Score
+  + 0.25 × Humidity Score
 ```
 
-The result is bounded to the 0–100 range. These weights are GreenPulse design choices for the prototype; they are **not official regulatory or scientific weighting standards**.
+### Overall score
 
-### Alert levels
+The three dimensions are combined into the final EMS:
 
-The current backend maps the overall EMS to the following levels:
+```text
+EMS =
+    0.40 × Ground Stability
+  + 0.30 × Human Pressure
+  + 0.30 × Environmental Quality
+```
 
-| EMS | Alert level |
+<details>
+<summary><strong>Worked example</strong></summary>
+
+For an illustrative set of dimension scores:
+
+- Ground Stability = 74
+- Human Pressure = 66
+- Environmental Quality = 80
+
+```text
+EMS = (0.40 × 74) + (0.30 × 66) + (0.30 × 80)
+    = 29.6 + 19.8 + 24
+    = 73.4
+```
+
+The resulting EMS is **73.4 / 100**.
+
+</details>
+
+### Alert classification
+
+The backend maps the overall EMS to four alert levels:
+
+| EMS range | Level |
 |---:|---|
 | 80–100 | NORMAL |
 | 60–79.99 | WATCH |
 | 40–59.99 | WARNING |
 | Below 40 | CRITICAL |
 
-The primary driver is the dimension with the lowest score. A deterministic playbook uses that driver and its component scores to select a recommended action, reason, and priority.
+The lowest-scoring dimension becomes the primary driver. The deterministic playbook uses the alert level, primary driver, and component scores to select an action, reason, and priority.
 
-### External data scoring
+**Scoring note:** Higher GreenPulse scores represent more favourable conditions and lower estimated stress. The weights and thresholds are prototype design choices; they are not official regulatory or scientific standards and require field validation before operational use.
 
-- **Rainfall:** 1-hour, 24-hour, and 72-hour historical rainfall accumulations are converted into a rainfall stress score. The lowest of the available period scores is used so that a strong short-duration or accumulated-rainfall signal is not hidden by a less severe period.
-- **Air quality:** the backend calculates PM₂.₅ and PM₁₀ sub-indices using the breakpoint tables in the repository's AQI module. The highest valid sub-index determines the AQI. The AQI is then normalised to a GreenPulse 0–100 score.
-- **Surface pressure:** fetched and exposed as environmental context; it is not currently included in the EMS calculation.
+### External environmental data
+
+The current backend uses the following external context:
+
+| Data source | Measurements | Role in GreenPulse |
+|---|---|---|
+| Open-Meteo Forecast API | Rainfall (1h, 24h, 72h), surface pressure | Rainfall stress calculation and contextual monitoring |
+| Open-Meteo Air Quality API | PM₂.₅ and PM₁₀ | AQI calculation and environmental-quality scoring |
+
+Rainfall scoring considers short-duration intensity and accumulated rainfall. The lowest available period score is used as the rainfall stress score.
+
+The AQI module calculates pollutant sub-indices using the breakpoint tables implemented in the repository. The highest valid sub-index determines the overall AQI, which is then converted to a GreenPulse score. Surface pressure is currently exposed as context and is not included in the EMS formula.
+
+---
 
 ## Hardware
 
-The firmware code currently defines interfaces for the following components:
+The current firmware targets an ESP32 DevKit and defines the following sensor interfaces:
 
-| Component | Purpose | Firmware interface / pin |
+| Hardware | Measurement / purpose | ESP32 interface |
 |---|---|---|
-| ESP32 DevKit | Sensor acquisition and MQTT communication | Main controller |
+| ESP32 DevKit | Processing and connectivity | Main controller |
 | DHT11 | Temperature and humidity | GPIO 4 |
-| Soil-moisture sensor module | Soil moisture measurement | GPIO 34 (analog) |
-| LM393 sound sensor module | Sound activity measurement | GPIO 35 (analog) |
-| IR activity / obstacle sensor | Local movement/activity signal | GPIO 27 |
-| MQ-135 module | Gas / CO₂ estimate input | GPIO 32 (analog) |
-| NEO-6M GPS | Latitude and longitude | UART RX 16, TX 17 |
+| Soil-moisture sensor module | Soil moisture | GPIO 34 (analog) |
+| LM393 sound sensor module | Sound activity | GPIO 35 (analog) |
+| IR activity sensor | Local movement/activity input | GPIO 27 |
+| MQ-135 module | Gas-sensor input / estimated CO₂ | GPIO 32 (analog) |
+| NEO-6M GPS | Geographic coordinates | UART RX 16, TX 17 |
 
-**Sensor interpretation matters:** the current LM393 sound implementation measures an activity proxy from ADC variation; it does not measure calibrated sound-pressure level in dB. The MQ-135 conversion uses initial calibration constants and should be treated as an estimate until calibrated against a suitable reference instrument. Soil and sound calibration values are also provisional and should be tuned for the actual sensors and deployment conditions.
+### Firmware processing
 
-The project overview describes possible future field hardware upgrades, including more suitable environmental sensors, local rainfall and pressure instrumentation, improved air-quality sensing, GNSS, weatherproof enclosures, and solar/battery power. Those are deployment considerations, not necessarily part of the present prototype bill of materials.
+The firmware follows this sequence:
 
-## Software Stack
+```text
+Sensor reading
+      ↓
+Sampling
+      ↓
+Circular-buffer smoothing
+      ↓
+Normalisation
+      ↓
+Parameter-score calculation
+      ↓
+Telemetry structure
+      ↓
+JSON serialisation
+      ↓
+MQTT publication
+```
 
-| Layer | Technology |
+The configured sensor sampling interval is approximately two seconds. Soil and sound readings use circular buffers to smooth selected measurements before processing.
+
+### Calibration and measurement limitations
+
+- The soil sensor's dry and wet ADC reference values are provisional and need calibration against the deployed sensor and soil.
+- The LM393 sound module is used to derive a sound-activity proxy from ADC variation. It does **not** provide calibrated sound-pressure level in dB.
+- MQ-135 ppm values are estimates based on initial ADC-to-concentration calibration constants. They should not be treated as reference-grade CO₂ measurements.
+- A GPS fallback coordinate is explicitly marked as `FALLBACK`, so it is not mistaken for a valid GPS fix.
+
+The project overview also proposes a field-ready hardware direction, including improved temperature/humidity sensors, more suitable soil probes, local particulate and CO₂ sensing, rainfall and pressure instrumentation, weatherproof enclosures, solar/battery power, and connectivity options for mountainous terrain. These are future deployment considerations rather than a claim that all such hardware is currently integrated.
+
+---
+
+## Software stack
+
+| Layer | Technologies |
 |---|---|
 | Firmware | C++, Arduino framework, PlatformIO |
 | Microcontroller | ESP32 |
-| Sensor libraries | DHT Sensor Library, Adafruit Unified Sensor, TinyGPSPlus |
-| Telemetry serialisation | ArduinoJson |
+| Sensor and utility libraries | DHT Sensor Library, Adafruit Unified Sensor, TinyGPSPlus |
+| Serialisation | ArduinoJson |
 | Messaging | MQTT, Mosquitto, PubSubClient |
-| Backend API | Python, FastAPI, Uvicorn |
+| Backend | Python, FastAPI, Uvicorn |
+| Telemetry validation | Pydantic |
+| Database | [Neon](https://neon.tech/) (cloud-hosted PostgreSQL), SQLAlchemy |
 | MQTT subscriber | Paho MQTT |
-| Validation | Pydantic |
-| Persistence | SQLAlchemy, PostgreSQL |
-| Environmental context | Open-Meteo Forecast API, Open-Meteo Air Quality API |
+| External context | Open-Meteo Forecast API, Open-Meteo Air Quality API |
 | Numerical processing | NumPy |
-| Advisory generation | Ollama local API, Llama model |
+| Advisory generation | Ollama, Llama |
 | Dashboard | Streamlit, Pandas, PyDeck |
 
 ---
 
-## Repository Structure
+## Repository structure
 
 ```text
 GreenPulse/
+├── getting-started/
+│   └── installation.md
 ├── GreenPulseFirmware/
 │   ├── platformio.ini
 │   ├── src/
@@ -273,278 +358,71 @@ GreenPulse/
 
 ---
 
-## Getting Started
+## Installation
 
-### Prerequisites
+Setup instructions are maintained separately to keep the project overview focused.
 
-Install or arrange the following before running the complete system:
-
-- Python 3.10 or newer (the backend uses modern Python type syntax).
-- Git.
-- PlatformIO CLI or the PlatformIO extension in VS Code.
-- ESP32 board and the sensors listed in the hardware section.
-- A running Mosquitto MQTT broker.
-- A PostgreSQL database (the project setup guide uses a Neon PostgreSQL connection string).
-- Ollama and the configured Llama model for local model-generated advisories. The backend has a deterministic fallback when the model service is unavailable.
-
-The firmware setup guide in `GreenPulseFirmware/README.md` contains board configuration, pin information, MQTT setup, and firmware build instructions. The backend setup guide is maintained at `GreenPulseBackend/app/NEXUS_BACKEND_SETUP_README.md`.
-
-### Clone the repository
-
-```bash
-git clone https://github.com/radicalSanta/GreenPulse.git
-cd GreenPulse
-```
-
-### Start the MQTT broker
-
-Install Mosquitto using your distribution's package manager. On Debian/Ubuntu:
-
-```bash
-sudo apt update
-sudo apt install mosquitto mosquitto-clients
-sudo systemctl enable --now mosquitto
-```
-
-On Fedora:
-
-```bash
-sudo dnf install mosquitto
-sudo systemctl enable --now mosquitto
-```
-
-On Arch Linux / EndeavourOS:
-
-```bash
-sudo pacman -S mosquitto
-sudo systemctl enable --now mosquitto
-```
-
-For a local development network where the ESP32 needs to reach the broker, configure a listener bound to an interface reachable from the device. Do not expose an unauthenticated broker to the public internet. See the firmware and backend setup guides for the local prototype configuration.
-
-### Configure the backend
-
-```bash
-cd GreenPulseBackend/app
-python -m venv .venv
-source .venv/bin/activate
-python -m pip install --upgrade pip
-pip install -r requirements.txt
-cp .env.example .env
-```
-
-Edit `.env`:
-
-```env
-DATABASE_URL=postgresql://USER:PASSWORD@HOST/DBNAME?sslmode=require
-MQTT_BROKER=YOUR_MQTT_BROKER_HOST
-MQTT_PORT=1883
-MQTT_TOPIC=greenpulse/telemetry
-OLLAMA_URL=http://localhost:11434/api/generate
-OLLAMA_MODEL=llama3.2:1b
-```
-
-Set `DATABASE_URL` to your PostgreSQL connection string. Set `MQTT_BROKER` to the hostname or LAN IP reachable by the backend. The topic must match the firmware's configured topic.
-
-The database module loads environment variables from `.env` and requires `DATABASE_URL` at startup. The SQLAlchemy model creates the `sensor_readings` table when the FastAPI application starts.
-
-### Configure Ollama (optional, for model-generated advisory text)
-
-Install and start Ollama using its official installation instructions, then pull the model configured in `.env`:
-
-```bash
-ollama pull llama3.2:1b
-```
-
-The backend calls the Ollama generate API at the configured `OLLAMA_URL`. If Ollama is not reachable or the generated advisory fails validation, the backend uses a deterministic fallback advisory. The EMS and action selection do not depend on the LLM.
-
-### Configure and build the firmware
-
-Open `GreenPulseFirmware/` in PlatformIO. Before flashing, edit `src/config.h` and configure:
-
-- `WIFI_SSID` and `WIFI_PASSWORD`
-- `MQTT_BROKER` and `MQTT_PORT`
-- `MQTT_TOPIC`
-- Sensor pin assignments and calibration constants, where required
-
-Build and upload:
-
-```bash
-cd ../../GreenPulseFirmware
-pio run
-pio run --target upload
-pio device monitor
-```
-
-The serial monitor uses 115200 baud. The firmware samples sensors on the configured interval and publishes telemetry to the MQTT topic.
-
-### Start the backend
-
-From `GreenPulseBackend/app`, with the virtual environment active:
-
-```bash
-uvicorn main:app --host 0.0.0.0 --port 8000 --reload
-```
-
-For local development on the same machine, `--host 127.0.0.1` is sufficient. Use `0.0.0.0` only when other devices on the network need to access the API, and protect the service appropriately.
-
-### Start the dashboard
-
-In a separate terminal:
-
-```bash
-cd GreenPulseFrontend
-python -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-streamlit run app.py
-```
-
-The dashboard currently reads from the backend base URL configured in `GreenPulseFrontend/app.py`. Update `API_BASE_URL` to the address of the backend you are running before launching the frontend. The dashboard refreshes periodically (currently every five seconds).
+See **[Getting Started & Installation](getting-started/installation.md)** for prerequisites, environment configuration, firmware setup, and instructions for running the broker, backend, and dashboard.
 
 ---
 
-## Configuration
+## API reference
 
-| Setting | Location | Description |
+The FastAPI backend listens on port `8000` by default.
+
+| Method | Endpoint | Purpose |
 |---|---|---|
-| Wi-Fi SSID / password | `GreenPulseFirmware/src/config.h` | Network used by the ESP32 |
-| MQTT broker / port / topic | Firmware config and backend environment | Must match on publisher and subscriber |
-| `DATABASE_URL` | `GreenPulseBackend/app/.env` | PostgreSQL connection URL |
-| `OLLAMA_URL` | Backend `.env` | Local Ollama generate endpoint |
-| `OLLAMA_MODEL` | Backend `.env` | Model used for advisory wording |
-| `API_BASE_URL` | `GreenPulseFrontend/app.py` | Backend URL consumed by Streamlit |
-| Sensor calibration | `GreenPulseFirmware/src/config.h` | Sensor-specific raw ranges and conversions |
-
-**Important:** the repository's current firmware configuration contains hard-coded Wi-Fi credentials and local network details. Do not reuse, publish, or copy those values. Rotate any credentials that have been committed, remove secrets from tracked source, and use a local untracked configuration or a secrets-management mechanism. The README deliberately does not reproduce those values.
-
----
-
-## Running the System
-
-A typical local development session uses separate terminals:
-
-**Terminal 1 — MQTT broker**
-
-```bash
-sudo systemctl start mosquitto
-```
-
-**Terminal 2 — FastAPI backend**
-
-```bash
-cd GreenPulseBackend/app
-source .venv/bin/activate
-uvicorn main:app --reload
-```
-
-**Terminal 3 — Streamlit dashboard**
-
-```bash
-cd GreenPulseFrontend
-source .venv/bin/activate
-streamlit run app.py
-```
-
-**Device — ESP32**
-
-Power the ESP32 after configuring Wi-Fi, broker address, and topic. To inspect incoming telemetry independently of the backend:
-
-```bash
-mosquitto_sub -h YOUR_MQTT_BROKER_HOST -p 1883 -t greenpulse/telemetry
-```
-
-The ESP32 and broker must be able to reach one another over the network. The FastAPI backend must also be able to connect to the broker and the configured PostgreSQL database.
-
----
-
-## API Reference
-
-The backend runs FastAPI on port `8000` by default.
-
-| Method | Endpoint | Description |
-|---|---|---|
-| `GET` | `/` | Health/status message |
+| `GET` | `/` | API status |
 | `POST` | `/readings` | Validate and store a sensor reading |
-| `GET` | `/latest` | Retrieve the latest stored reading |
+| `GET` | `/latest` | Retrieve the latest reading |
 | `GET` | `/history` | Retrieve the latest 10 readings |
 | `GET` | `/readings/all` | Retrieve all stored readings |
-| `GET` | `/dashboard/current` | Compute and return the current EMS dashboard state |
-| `WebSocket` | `/ws` | Receive newly stored telemetry broadcasts |
+| `GET` | `/dashboard/current` | Run the EMS pipeline and return dashboard state |
+| `WebSocket` | `/ws` | Receive telemetry broadcasts |
 
-Interactive API documentation is available at:
+Interactive Swagger documentation:
 
 ```text
 http://localhost:8000/docs
 ```
 
-### Example: submit a reading
+### Dashboard response
 
-```bash
-curl -X POST http://localhost:8000/readings \
-  -H "Content-Type: application/json" \
-  -d '{
-    "temperature_c": 24.8,
-    "temperature_score": 85,
-    "humidity_percent": 78,
-    "humidity_score": 80,
-    "soil_moisture": 42,
-    "soil_score": 75,
-    "sound_activity": 0.61,
-    "sound_score": 92,
-    "pir_activity": 0,
-    "pir_score": 100,
-    "co2_ppm": 500,
-    "co2_score": 93,
-    "latitude": 25.5788,
-    "longitude": 91.8933,
-    "gps_source": "FALLBACK"
-  }'
-```
+The `/dashboard/current` endpoint groups its response into:
 
-The exact values above are illustrative only. A successful create request returns the stored reading, including the database-generated `id` and `time`.
+- `ems`: total score, three dimension scores, alert level, primary driver, and advisory.
+- `local_telemetry`: selected values from the most recent ESP32 reading.
+- `environmental_context`: rainfall, rainfall score, AQI, AQI category, AQI score, and surface pressure.
 
-### Example: retrieve the current dashboard state
-
-```bash
-curl http://localhost:8000/dashboard/current
-```
-
-The response contains three top-level sections:
-
-- `ems`: total EMS, three dimensions, alert level, primary driver, and advisory.
-- `local_telemetry`: selected measurements from the latest sensor record.
-- `environmental_context`: rainfall periods, rainfall score, AQI and category, AQI score, and surface pressure.
-
-The dashboard endpoint runs the EMS pipeline on request. It depends on valid required ESP32 scores and successful external context retrieval.
+The endpoint runs the EMS pipeline when requested. It therefore depends on the required sensor scores being present and on successful retrieval of the configured external environmental context.
 
 ---
 
-## Telemetry Format
+## Telemetry format
 
-The firmware serialises telemetry as JSON and publishes it to the configured MQTT topic. The current backend schema accepts the following fields (nullable unless constrained):
+The firmware publishes JSON telemetry on the configured MQTT topic. The backend schema accepts these fields:
 
-| Field | Meaning |
+| Field | Description |
 |---|---|
-| `temperature_c` | Temperature in °C |
-| `temperature_score` | Normalised temperature score (0–100) |
-| `humidity_percent` | Relative humidity (%) |
-| `humidity_score` | Normalised humidity score (0–100) |
-| `soil_moisture` | Soil moisture reading / normalised measurement |
-| `soil_score` | Soil condition score (0–100) |
-| `sound_activity` | Sound activity measurement / proxy |
-| `sound_score` | Sound activity score (0–100) |
-| `pir_activity` | PIR / movement activity measurement |
-| `pir_score` | Human activity score (0–100) |
-| `co2_ppm` | Estimated CO₂ concentration in ppm |
-| `co2_score` | CO₂ score (0–100) |
+| `temperature_c` | Temperature in degrees Celsius |
+| `temperature_score` | Normalised temperature score |
+| `humidity_percent` | Relative humidity percentage |
+| `humidity_score` | Normalised humidity score |
+| `soil_moisture` | Soil moisture measurement |
+| `soil_score` | Soil condition score |
+| `sound_activity` | Sound activity proxy |
+| `sound_score` | Sound activity score |
+| `pir_activity` | Movement/activity measurement |
+| `pir_score` | Human activity score |
+| `co2_ppm` | Estimated CO₂ concentration |
+| `co2_score` | CO₂ score |
 | `latitude` | Latitude in decimal degrees |
 | `longitude` | Longitude in decimal degrees |
-| `gps_source` | `GPS` or `FALLBACK` |
+| `gps_source` | GPS location source: `GPS` or `FALLBACK` |
 
-The database adds `id` and `time`; the ESP32 does not need to send these fields.
+Scores are expected on the 0–100 scale. The database generates the record `id` and `time`; these do not need to be sent by the ESP32.
 
-A sample payload is:
+Example payload (illustrative values):
 
 ```json
 {
@@ -566,82 +444,97 @@ A sample payload is:
 }
 ```
 
-This is an illustrative schema example, not a live reading or a guarantee that those values describe a particular site.
+To inspect messages directly from the broker:
+
+```bash
+mosquitto_sub -h YOUR_MQTT_BROKER_HOST -p 1883 -t greenpulse/telemetry
+```
 
 ---
 
 ## Dashboard
 
-The Streamlit dashboard currently presents:
+The Streamlit interface currently displays:
 
-- Overall Environmental Monitoring Score and alert level.
-- Ground Stability, Human Pressure, and Environmental Quality.
+- Overall EMS and alert classification.
+- Ground Stability, Human Pressure, and Environmental Quality scores.
 - Primary driver and generated advisory.
-- Current temperature, humidity, soil, sound, activity, and CO₂ values.
-- Rainfall context and AQI.
-- Surface pressure.
+- Current temperature and humidity.
+- Soil, sound, movement, and estimated CO₂ indicators.
+- Rainfall context, AQI, and surface pressure.
 - Monitoring-node location and GPS source.
 - Recent telemetry charts for temperature, humidity, soil/sound/activity scores, and CO₂.
 
-The dashboard is configured to refresh every five seconds. It obtains the EMS state from `/dashboard/current`, the latest record from `/latest`, and recent records from `/history`.
+The dashboard reads from `/dashboard/current`, `/latest`, and `/history`. Its current refresh interval is five seconds.
 
 ---
 
-## Current Scope and Limitations
+## Current implementation and limitations
 
-The following points are important when interpreting the prototype:
+The distinction between a working prototype and the broader GreenPulse vision is important.
 
-1. **Single-node orientation:** the current firmware/backend flow is centred on a sensor node and its latest reading. A complete multi-node destination network is a future extension.
-2. **Calibration:** soil, sound, and MQ-135-derived estimates use prototype calibration assumptions. They need site-specific calibration and validation before operational use.
-3. **Sound measurement:** the LM393 module provides an activity proxy in this implementation, not calibrated dB SPL.
-4. **GPS fallback:** when a valid device fix is unavailable, configured Shillong coordinates are used and marked with a fallback source. A fallback location is not a GPS fix.
-5. **External API dependency:** the EMS pipeline fetches external weather and air-quality context when `/dashboard/current` is requested. Availability, latency, missing values, and API changes can affect this endpoint.
-6. **Required scores:** the EMS pipeline expects soil, PIR, sound, CO₂, temperature, and humidity scores from the stored telemetry. Missing required values prevent a complete EMS calculation.
-7. **Model scope:** the project overview states that the prototype's ML models were trained on public/Kaggle datasets, not Meghalaya-specific field data. The repository's currently inspected EMS pipeline uses deterministic scoring and a constrained local LLM advisory; a validated, locally trained landslide-prediction service should not be inferred from the presence of the broader project concept.
-8. **Not a certified warning system:** EMS and alert thresholds are prototype decision-support logic. They are not a substitute for official weather warnings, geological assessments, emergency services, or expert judgement.
+### Implemented in this repository
+
+- ESP32 firmware for the configured sensor interfaces.
+- Sensor sampling, selected circular-buffer smoothing, parameter-score calculations, and JSON telemetry serialisation.
+- Wi-Fi and MQTT publishing through PubSubClient.
+- FastAPI application with REST endpoints.
+- MQTT subscription and PostgreSQL persistence.
+- WebSocket telemetry broadcasting.
+- Open-Meteo weather and air-quality retrieval.
+- AQI, rainfall, EMS dimension, and overall EMS calculations.
+- Deterministic alert classification and action playbook.
+- Ollama-based advisory wording with validation and fallback.
+- Streamlit dashboard with current readings, environmental context, map, and recent telemetry charts.
+
+### Limitations to account for
+
+- The current architecture is centred on a single monitoring node; multi-node coordination and a destination-wide network are not yet established by this codebase.
+- Sensor calibration is provisional and requires controlled testing and site-specific field validation.
+- The LM393 sound module provides an activity proxy rather than calibrated sound-level measurements.
+- MQ-135-derived CO₂ values are estimates and require appropriate calibration.
+- When GPS data is unavailable, fallback coordinates are used and marked accordingly.
+- The current EMS pipeline requires the expected ESP32-derived scores. Missing scores can prevent the dashboard EMS calculation from completing.
+- The dashboard's EMS endpoint depends on external weather and air-quality services being reachable and returning usable observations.
+- The project overview describes ML models trained on public/Kaggle data rather than Meghalaya-specific field data. The currently inspected backend pipeline is based on deterministic EMS logic and a constrained LLM advisory; it should not be represented as a field-validated landslide prediction system.
+- EMS thresholds and weights are prototype choices, not certified hazard thresholds.
+
+**GreenPulse is a decision-support prototype, not a certified early-warning system.** It must not replace official forecasts, geological assessments, emergency services, or expert judgement.
 
 ---
 
-## Security Notes
+## Future direction
 
-- **Rotate committed credentials:** Wi-Fi credentials were present in the tracked firmware configuration. Treat them as exposed and rotate them.
-- Keep `.env`, database URLs, passwords, API keys, and other secrets out of Git.
-- Do not run Mosquitto with anonymous access on a publicly reachable interface.
-- Use MQTT authentication and TLS for deployments beyond a controlled development network.
-- Restrict database network access and use encrypted database connections.
-- Restrict CORS origins before production; the current backend uses permissive CORS settings.
-- Put the API behind an appropriately secured HTTPS endpoint before exposing it beyond a trusted network.
-- Do not use fallback coordinates as if they were verified device location.
+The project overview proposes evolving GreenPulse from a prototype monitoring node into a deployable environmental intelligence layer.
+
+Potential development directions include:
+
+1. **Field-ready sensing:** improved sensor accuracy, appropriate calibration, weatherproof enclosures, and solar/battery-powered nodes.
+2. **Mountainous-terrain connectivity:** combinations of 4G/LTE, Wi-Fi, and local wireless gateways.
+3. **Offline-first operation:** local data storage, EMS calculation, and alerts that continue during connectivity loss, followed by cloud synchronisation.
+4. **Multi-node GIS monitoring:** site maps that combine observations from several deployment locations.
+5. **Visitor-pressure intelligence:** estimation of visitor density and activity patterns to support destination management.
+6. **Field-data infrastructure:** longitudinal, site-specific datasets for validating and improving environmental models.
+7. **Operational decision support:** automated alerts, historical trends, and sustainability reporting for site operators, research institutions, conservation teams, and relevant public agencies.
+
+These items describe the proposed direction of the project. They should be treated as future work until implemented and validated.
 
 ---
-
-## Roadmap
-
-The project overview identifies the following directions for future development:
-
-- Field deployment with more robust, calibrated environmental sensors.
-- Weatherproof sensor nodes with solar/battery power.
-- Connectivity options suitable for mountainous terrain, including cellular, Wi-Fi, and local wireless/gateway approaches.
-- Offline-first monitoring with local storage, local EMS, and alert generation, followed by synchronisation when connectivity returns.
-- Multi-node and multi-site GIS risk visualisation.
-- Sensor-health monitoring and longitudinal site-specific datasets.
-- Field validation and recalibration of scoring and predictive models using Meghalaya-specific observations.
-- Visitor-density estimation and destination-level visitor-pressure intelligence.
-- Automated alerts, historical trends, and sustainability reporting.
-- Decision support for site operators, conservation teams, researchers, and relevant government or scientific organisations.
-
-These are roadmap items and should be evaluated and validated before being represented as delivered capabilities.
 
 ## Team
 
-**The Starlings**  
-North-Eastern Hill University
+**Samridh Sarkar** — System design, architecture, technical planning, firmware, and backend development.
 
-Developed as an environmental intelligence and destination-risk management prototype.
+**Saumyapriyo Mandal** — Frontend design and implementation.
+
+**Vivek Gupta** — Machine-learning implementation and model integration.
 
 ---
 
-## Acknowledgements and Context
-
-The project concept and deployment direction are documented in the GreenPulse project overview presented by The Starlings at PROTOPITCH 2026. The overview frames GreenPulse as an additional site-level intelligence layer that complements regional environmental information with continuous local measurements.
-
+<p align="center">
+  <strong>GreenPulse</strong>
+  <br />
+  Sense. Understand. Visualise.
+  <br />
+  <em>Making environmental conditions visible, locally and in real time.</em>
+</p>
